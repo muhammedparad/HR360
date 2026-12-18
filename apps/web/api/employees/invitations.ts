@@ -16,9 +16,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const supabase = getServiceSupabase();
     const auth = await authenticateRequest(req, supabase);
     assertHasAnyRole(auth, ["hr_manager"]);
-    const tenantId = assertActiveTenant(auth);
 
     if (req.method === "GET") {
+      if (!auth.tenantId) {
+        return res.status(200).json({ employees: [], v2MigrationPending: true });
+      }
+      const tenantId = assertActiveTenant(auth);
       const [empRes, invRes] = await Promise.all([
         supabase
           .from("employees")
@@ -71,6 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === "POST") {
+      const tenantId = assertActiveTenant(auth);
       const parsed = BulkInviteRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         return res

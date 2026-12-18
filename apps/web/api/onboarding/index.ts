@@ -13,9 +13,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const supabase = getServiceSupabase();
     const auth = await authenticateRequest(req, supabase);
     assertHasAnyRole(auth, ["hr_manager"]);
-    const tenantId = assertActiveTenant(auth);
 
     if (req.method === "GET") {
+      if (!auth.tenantId) {
+        return res.status(200).json({
+          tenant: null,
+          setupCompleted: true,
+          v2MigrationPending: true,
+          progress: { current_step: 1, completed: true, step_data: {} },
+          companySettings: null,
+          departments: [],
+          designations: [],
+          leaveTypes: [],
+          documentCategories: [],
+        });
+      }
+      const tenantId = assertActiveTenant(auth);
       const [tenantRes, progressRes, settingsRes, deptRes, desigRes, leaveRes, docCatRes] =
         await Promise.all([
           supabase
@@ -76,6 +89,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === "POST") {
+      const tenantId = assertActiveTenant(auth);
       const parsed = SetupWizardSaveSchema.safeParse(req.body);
       if (!parsed.success) {
         return res

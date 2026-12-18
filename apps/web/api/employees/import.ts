@@ -14,9 +14,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const supabase = getServiceSupabase();
     const auth = await authenticateRequest(req, supabase);
     assertHasAnyRole(auth, ["hr_manager"]);
-    const tenantId = assertActiveTenant(auth);
 
     if (req.method === "GET") {
+      if (!auth.tenantId) {
+        return res.status(200).json({ jobs: [], v2MigrationPending: true });
+      }
+      const tenantId = assertActiveTenant(auth);
       const { data: jobs, error } = await supabase
         .from("import_jobs")
         .select("*")
@@ -31,6 +34,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === "POST") {
+      const tenantId = assertActiveTenant(auth);
       const body = (req.body ?? {}) as {
         fileName?: string;
         idempotencyKey?: string;
