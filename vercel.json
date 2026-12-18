@@ -1,0 +1,57 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "backend": {
+      "root": "apps/control-plane/backend",
+      "framework": "nestjs",
+      "buildCommand": "pnpm --filter @hr360/control-plane-backend build"
+    },
+    "frontend": {
+      "root": "apps/control-plane/frontend",
+      "framework": "vite",
+      "buildCommand": "pnpm --filter @hr360/control-plane-frontend build",
+      "outputDirectory": "dist",
+      "rewrites": [
+        { "source": "/control-plane/(.*)", "destination": "/index.html" }
+      ]
+    },
+    "web": {
+      "root": "apps/web",
+      "framework": "vite",
+      "buildCommand": "pnpm --filter @hr360/web build",
+      "outputDirectory": "dist",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "backend",
+          "format": "url",
+          "env": "CONTROL_PLANE_URL"
+        }
+      ],
+      "rewrites": [
+        { "source": "/api/(.*)", "destination": "/api/$1" },
+        { "source": "/(.*)", "destination": "/index.html" }
+      ]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/v1/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/control-plane/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ]
+}

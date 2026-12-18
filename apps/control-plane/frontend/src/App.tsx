@@ -15,8 +15,7 @@ import {
 import { Card, StatusPill } from "@hr360/ui";
 
 const API_BASE =
-  (import.meta.env.VITE_CP_API_URL as string | undefined) ??
-  "http://localhost:4000";
+  (import.meta.env.VITE_CP_API_URL as string | undefined) ?? "";
 
 type TabKey =
   | "overview"

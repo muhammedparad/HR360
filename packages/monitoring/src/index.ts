@@ -72,9 +72,11 @@ export async function sendControlPlaneHeartbeat(params: {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
-    const res = await fetch(
-      `${params.controlPlaneUrl.replace(/\/$/, "")}/v1/installations/${params.installationId}/health`,
-      {
+    const targetUrl = new URL(
+      `/v1/installations/${params.installationId}/health`,
+      params.controlPlaneUrl
+    );
+    const res = await fetch(targetUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
