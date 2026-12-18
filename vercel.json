@@ -15,11 +15,10 @@
         { "source": "/control-plane/(.*)", "destination": "/index.html" }
       ]
     },
-    "web": {
+    "web_api": {
       "root": "apps/web",
-      "framework": "vite",
-      "buildCommand": "pnpm --filter @hr360/web... build",
-      "outputDirectory": "dist",
+      "entrypoint": "api-server.ts",
+      "buildCommand": "pnpm --filter @hr360/hr-core build && pnpm --filter @hr360/monitoring build",
       "bindings": [
         {
           "type": "service",
@@ -27,9 +26,15 @@
           "format": "url",
           "env": "CONTROL_PLANE_URL"
         }
-      ],
+      ]
+    },
+    "web": {
+      "root": "apps/web",
+      "framework": "vite",
+      "buildCommand": "pnpm --filter @hr360/web... build",
+      "outputDirectory": "dist",
       "rewrites": [
-        { "source": "/((?!api/).*)", "destination": "/index.html" }
+        { "source": "/(.*)", "destination": "/index.html" }
       ]
     }
   },
@@ -38,6 +43,12 @@
       "source": "/v1/(.*)",
       "destination": {
         "service": "backend"
+      }
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "web_api"
       }
     },
     {
