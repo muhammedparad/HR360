@@ -31,12 +31,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (signedUrlFor) {
         const { data: doc } = await supabase
           .from("employee_documents")
-          .select("id, employee_id, storage_path")
+          .select("id, tenant_id, employee_id, storage_path")
           .eq("id", signedUrlFor)
           .single();
 
         if (!doc) {
           return res.status(404).json({ error: "Document not found" });
+        }
+        if (auth.tenantId && doc.tenant_id && doc.tenant_id !== auth.tenantId) {
+          return res.status(403).json({ error: "Forbidden" });
         }
         if (!isHr && doc.employee_id !== auth.employeeId) {
           return res.status(403).json({ error: "Forbidden" });
@@ -63,6 +66,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         )
         .order("created_at", { ascending: false });
 
+      if (auth.tenantId) {
+        docQuery = docQuery.eq("tenant_id", auth.tenantId);
+      }
+
       if (!isHr) {
         if (!auth.employeeId) {
           return res.status(200).json({ documents: [], categories: [] });
@@ -70,10 +77,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         docQuery = docQuery.eq("employee_id", auth.employeeId);
       }
 
-      const [docsRes, catsRes] = await Promise.all([
-        docQuery,
-        supabase.from("document_categories").select("*").order("name"),
-      ]);
+      let catQuery = supabase.from("document_categories").select("*").order("name");
+      if (auth.tenantId) {
+        catQuery = catQuery.eq("tenant_id", auth.tenantId);
+      }
+
+      const [docsRes, catsRes] = await Promise.all([docQuery, catQuery]);
 
       return res.status(200).json({
         documents: docsRes.data ?? [],
@@ -104,8 +113,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             error: "Invalid file: allowed types PDF/JPEG/PNG up to 10 MB",
           });
         }
+        if (auth.tenantId) {
+          const { data: empCheck } = await supabase
+            .from("employees")
+            .select("id")
+            .eq("id", employeeId)
+            .eq("tenant_id", auth.tenantId)
+            .maybeSingle();
+          if (!empCheck) {
+            return res.status(403).json({ error: "Employee is outside this workspace" });
+          }
+        }
         const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const storagePath = `${employeeId}/${randomUUID()}-${safeName}`;
+        const storagePath = `${auth.tenantId ? `${auth.tenantId}/` : ""}${employeeId}/${randomUUID()}-${safeName}`;
         const { data: uploadData, error: uploadErr } = await supabase.storage
           .from("hr-documents")
           .createSignedUploadUrl(storagePath);
@@ -129,6 +149,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .json({ error: "Validation failed", details: parsed.error.flatten() });
       }
       const input = parsed.data;
+      if (auth.tenantId) {
+        const { data: empCheck } = await supabase
+          .from("employees")
+          .select("id")
+          .eq("id", input.employeeId)
+          .eq("tenant_id", auth.tenantId)
+          .maybeSingle();
+        if (!empCheck) {
+          return res.status(403).json({ error: "Employee is outside this workspace" });
+        }
+      }
       let resolvedTitle = input.title?.trim() ?? "";
       if (!resolvedTitle) {
         const { data: cat } = await supabase
@@ -146,6 +177,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { data, error } = await supabase
         .from("employee_documents")
         .insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           employee_id: input.employeeId,
           category_id: input.categoryId,
           title: resolvedTitle,
@@ -162,6 +194,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: "document.created",
         resource_type: "employee_documents",

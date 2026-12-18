@@ -33,12 +33,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(404).json({ error: "Role not found" });
     }
 
-    await supabase
-      .from("user_roles")
-      .delete()
-      .eq("user_id", parsed.data.userId);
+    if (auth.tenantId) {
+      const { data: membership } = await supabase
+        .from("tenant_memberships")
+        .select("id")
+        .eq("user_id", parsed.data.userId)
+        .eq("tenant_id", auth.tenantId)
+        .maybeSingle();
+
+      if (!membership) {
+        return res.status(403).json({ error: "User is not a member of this workspace" });
+      }
+    }
+
+    let delQ = supabase.from("user_roles").delete().eq("user_id", parsed.data.userId);
+    if (auth.tenantId) delQ = delQ.eq("tenant_id", auth.tenantId);
+    await delQ;
 
     const { error } = await supabase.from("user_roles").insert({
+      ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
       user_id: parsed.data.userId,
       role_id: roleRow.id,
       granted_by: auth.userId,
@@ -46,7 +59,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (error) return res.status(400).json({ error: error.message });
 
+    if (auth.tenantId) {
+      await supabase
+        .from("tenant_memberships")
+        .update({ role_name: parsed.data.roleName })
+        .eq("user_id", parsed.data.userId)
+        .eq("tenant_id", auth.tenantId);
+    }
+
     await supabase.from("audit_logs").insert({
+      ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
       actor_user_id: auth.userId,
       action: "user_role.assigned",
       resource_type: "user_roles",

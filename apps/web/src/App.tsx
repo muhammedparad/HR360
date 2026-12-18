@@ -28,6 +28,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ToastProvider, useToast } from "./context/ToastContext";
 import { TRANSLATIONS, type Locale } from "./i18n/translations";
 import { LoginPage } from "./pages/LoginPage";
+import { OnboardingWizard } from "./components/OnboardingWizard";
 import { EmployeesPage } from "./pages/EmployeesPage";
 import { CompanySettingsPage } from "./pages/CompanySettingsPage";
 import { AttendancePage } from "./pages/AttendancePage";
@@ -84,6 +85,16 @@ function ProtectedShell() {
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
   const [pendingNavPage, setPendingNavPage] = useState<PageKey | null>(null);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("invite");
+  });
+  const [invitePassword, setInvitePassword] = useState("");
+  const [inviteConfirm, setInviteConfirm] = useState("");
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteDoneEmail, setInviteDoneEmail] = useState<string | null>(null);
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const { isDirty, setDirty } = useToast();
 
   function navigateTo(nextPage: PageKey) {
@@ -144,6 +155,14 @@ function ProtectedShell() {
 
   useEffect(() => {
     if (!user) return;
+    if (hasAnyRole(["hr_manager"])) {
+      apiFetch("/api/onboarding").then(async (res) => {
+        if (res.ok) {
+          const json = (await res.json()) as { setupCompleted?: boolean };
+          setSetupRequired(json.setupCompleted === false);
+        }
+      });
+    }
     if (hasAnyRole(["hr_manager", "line_manager"])) {
       apiFetch("/api/reports").then(async (res) => {
         if (res.ok) {
@@ -164,6 +183,99 @@ function ProtectedShell() {
   }
 
   if (!user) {
+    if (inviteToken && !inviteDoneEmail) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-lg p-6 space-y-4">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Activate your HR360 Account
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Set a strong password (minimum 8 characters) to activate your workspace access.
+              </p>
+            </div>
+            {inviteError ? (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+                {inviteError}
+              </div>
+            ) : null}
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setInviteError(null);
+                if (invitePassword.length < 8) {
+                  setInviteError("Password must be at least 8 characters.");
+                  return;
+                }
+                if (invitePassword !== inviteConfirm) {
+                  setInviteError("Passwords do not match.");
+                  return;
+                }
+                setInviteSubmitting(true);
+                try {
+                  const res = await fetch("/api/invitations/accept", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token: inviteToken, password: invitePassword }),
+                  });
+                  const json = (await res.json()) as { email?: string; error?: string };
+                  if (!res.ok) {
+                    setInviteError(json.error ?? "Activation failed.");
+                    return;
+                  }
+                  setInviteDoneEmail(json.email ?? "your account");
+                  setInviteToken(null);
+                  window.history.replaceState({}, "", window.location.pathname);
+                } catch {
+                  setInviteError("Network error while activating account.");
+                } finally {
+                  setInviteSubmitting(false);
+                }
+              }}
+            >
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={invitePassword}
+                  onChange={(e) => setInvitePassword(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                  placeholder="Minimum 8 characters"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Confirm Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={inviteConfirm}
+                  onChange={(e) => setInviteConfirm(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+                  placeholder="Re-enter password"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={inviteSubmitting}
+                className="w-full button button-primary justify-center"
+              >
+                {inviteSubmitting ? "Activating..." : "Activate Account"}
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <LoginPage
         locale={locale}
@@ -181,7 +293,7 @@ function ProtectedShell() {
     "hr_manager",
     "line_manager",
   ]);
-  const canViewAudit = hasAnyRole(["support_observer"]);
+  const canViewAudit = hasAnyRole(["hr_manager", "support_observer"]);
 
   const navItems: Array<{
     key: PageKey;
@@ -497,7 +609,17 @@ function ProtectedShell() {
               />
             </div>
           ) : null}
-          {page === "dashboard" ? (
+          {setupRequired && hasAnyRole(["hr_manager"]) ? (
+            <div className="page-content">
+              <OnboardingWizard
+                locale={locale}
+                onCompleted={() => {
+                  setSetupRequired(false);
+                  navigateTo("dashboard");
+                }}
+              />
+            </div>
+          ) : page === "dashboard" ? (
             <div className="page-content dashboard">
               <div className="page-heading">
                 <div>

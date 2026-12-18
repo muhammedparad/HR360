@@ -68,10 +68,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         expires_at: expiresAt,
       });
     }
+    if (auth.tenantId) {
+      await supabase.from("tenant_memberships").insert({
+        tenant_id: auth.tenantId,
+        user_id: supportUserId,
+        role_name: "support_observer",
+        membership_status: "active",
+        granted_by: auth.userId,
+        expires_at: expiresAt,
+      });
+    }
 
     const { error: grantErr } = await supabase
       .from("support_access_grants")
       .insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         id: grantId,
         granted_by: auth.userId,
         support_user_id: supportUserId,
@@ -88,6 +99,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     await supabase.from("audit_logs").insert({
+      ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
       actor_user_id: auth.userId,
       action: "support_access.granted",
       resource_type: "support_access_grants",

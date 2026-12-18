@@ -31,6 +31,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .order("attendance_date", { ascending: false })
         .limit(200);
 
+      if (auth.tenantId) {
+        query = query.eq("tenant_id", auth.tenantId);
+      }
+
       if (typeof req.query.employeeId === "string" && req.query.employeeId && isHr) {
         query = query.eq("employee_id", req.query.employeeId);
       }
@@ -62,15 +66,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         query = query.in("employee_id", allowedIds);
       }
 
+      let shiftsQ = supabase.from("shifts").select("*").order("name");
+      let empQ = supabase
+        .from("employees")
+        .select("id, full_name, employee_code")
+        .order("full_name");
+      if (auth.tenantId) {
+        shiftsQ = shiftsQ.eq("tenant_id", auth.tenantId);
+        empQ = empQ.eq("tenant_id", auth.tenantId);
+      }
+
       const [recordsRes, shiftsRes, employeesRes] = await Promise.all([
         query,
-        supabase.from("shifts").select("*").order("name"),
-        isHr
-          ? supabase
-              .from("employees")
-              .select("id, full_name, employee_code")
-              .order("full_name")
-          : Promise.resolve({ data: [] }),
+        shiftsQ,
+        isHr ? empQ : Promise.resolve({ data: [] }),
       ]);
 
       return res.status(200).json({
@@ -96,6 +105,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         throw new ApiError(400, "No linked employee profile for user");
       }
 
+      if (auth.tenantId && isHr && input.employeeId) {
+        const { data: empCheck } = await supabase
+          .from("employees")
+          .select("id")
+          .eq("id", targetEmployeeId)
+          .eq("tenant_id", auth.tenantId)
+          .maybeSingle();
+        if (!empCheck) {
+          throw new ApiError(403, "Selected employee does not belong to this workspace.");
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const serverToday = nowIso.slice(0, 10);
 
@@ -115,6 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .from("attendance_records")
           .upsert(
             {
+              ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
               employee_id: targetEmployeeId,
               attendance_date: serverToday,
               check_in_at: nowIso,
@@ -173,6 +195,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .from("attendance_records")
         .upsert(
           {
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             employee_id: targetEmployeeId,
             attendance_date: attendanceDate,
             status: input.status ?? "present",
@@ -189,6 +212,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: "attendance.manual_entry",
         resource_type: "attendance_records",
@@ -222,7 +246,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           );
         }
 
-        const { data, error } = await supabase
+        let verifyQ = supabase
           .from("attendance_records")
           .update({
             verification_status: nextVerification,
@@ -230,13 +254,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             verified_at: nowIso,
             verification_notes: input.notes ?? null,
           })
-          .eq("id", input.recordId)
-          .select("*")
-          .single();
+          .eq("id", input.recordId);
+        if (auth.tenantId) verifyQ = verifyQ.eq("tenant_id", auth.tenantId);
+        const { data, error } = await verifyQ.select("*").single();
 
         if (error) return res.status(400).json({ error: error.message });
 
         await supabase.from("audit_logs").insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           actor_user_id: auth.userId,
           action: `attendance.verification_${nextVerification}`,
           resource_type: "attendance_records",
@@ -254,11 +279,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           );
         }
 
-        const { data: current } = await supabase
+        let currQ = supabase
           .from("attendance_records")
           .select("*")
-          .eq("id", input.recordId)
-          .single();
+          .eq("id", input.recordId);
+        if (auth.tenantId) currQ = currQ.eq("tenant_id", auth.tenantId);
+        const { data: current } = await currQ.single();
 
         if (!current) {
           throw new ApiError(404, "Attendance record not found");
@@ -300,6 +326,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (error) return res.status(400).json({ error: error.message });
 
         await supabase.from("audit_logs").insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           actor_user_id: auth.userId,
           action: "attendance.corrected",
           resource_type: "attendance_records",

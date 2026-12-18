@@ -1,13 +1,22 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { ClientRole } from "@hr360/hr-core";
+import {
+  resolveDeploymentMode,
+  type ClientRole,
+  type DeploymentModel,
+  type TenantStatus,
+} from "@hr360/hr-core";
 
 export interface AuthContext {
   userId: string;
   email: string | null;
   roles: ClientRole[];
   employeeId: string | null;
+  tenantId: string | null;
+  tenantStatus: TenantStatus;
+  deploymentModel: DeploymentModel;
+  setupCompleted: boolean;
 }
 
 export class ApiError extends Error {
@@ -61,6 +70,35 @@ export function extractBearerToken(req: VercelRequest): string | null {
   return token.length > 0 ? token : null;
 }
 
+const ACTIVE_TENANT_STATUSES = new Set<TenantStatus>([
+  "pending_hr_activation",
+  "setup_in_progress",
+  "active",
+]);
+
+export function assertActiveTenant(auth: AuthContext): string {
+  if (!auth.tenantId) {
+    throw new ApiError(403, "No active company workspace membership found");
+  }
+  if (!ACTIVE_TENANT_STATUSES.has(auth.tenantStatus)) {
+    throw new ApiError(
+      403,
+      `Workspace is currently ${auth.tenantStatus.replace(/_/g, " ")}`
+    );
+  }
+  return auth.tenantId;
+}
+
+export function assertSameTenant(
+  auth: AuthContext,
+  resourceTenantId: string | null | undefined
+): void {
+  const tenantId = assertActiveTenant(auth);
+  if (!resourceTenantId || resourceTenantId !== tenantId) {
+    throw new ApiError(403, "Cross-tenant access denied");
+  }
+}
+
 export async function authenticateRequest(
   req: VercelRequest,
   supabase: SupabaseClient = getServiceSupabase()
@@ -78,17 +116,69 @@ export async function authenticateRequest(
 
   const userId = userResult.user.id;
   const nowIso = new Date().toISOString();
+  const deploymentModel = resolveDeploymentMode(process.env.DEPLOYMENT_MODE);
 
-  const { data: roleRows, error: roleError } = await supabase
+  // 1. Resolve trusted tenant membership (never trust client-supplied tenantId)
+  let tenantId: string | null = process.env.TENANT_ID ?? null;
+  let tenantStatus: TenantStatus = "active";
+  let setupCompleted = true;
+  const roles: ClientRole[] = [];
+
+  const { data: membershipRows, error: membershipErr } = await supabase
+    .from("tenant_memberships")
+    .select(
+      "tenant_id, role_name, membership_status, expires_at, tenants(id, workspace_status, deployment_model, setup_completed)"
+    )
+    .eq("user_id", userId)
+    .eq("membership_status", "active");
+
+  if (!membershipErr && membershipRows && membershipRows.length > 0) {
+    for (const row of membershipRows) {
+      const m = row as unknown as {
+        tenant_id: string;
+        role_name: ClientRole;
+        expires_at: string | null;
+        tenants:
+          | {
+              id: string;
+              workspace_status: TenantStatus;
+              deployment_model: DeploymentModel;
+              setup_completed: boolean;
+            }
+          | Array<{
+              id: string;
+              workspace_status: TenantStatus;
+              deployment_model: DeploymentModel;
+              setup_completed: boolean;
+            }>
+          | null;
+      };
+      if (m.expires_at && m.expires_at <= nowIso) continue;
+      if (!tenantId) tenantId = m.tenant_id;
+      if (m.tenant_id === tenantId) {
+        const tenantObj = Array.isArray(m.tenants) ? m.tenants[0] : m.tenants;
+        if (tenantObj) {
+          tenantStatus = tenantObj.workspace_status;
+          setupCompleted = Boolean(tenantObj.setup_completed);
+        }
+        if (m.role_name && !roles.includes(m.role_name)) {
+          roles.push(m.role_name);
+        }
+      }
+    }
+  }
+
+  // 2. Also check user_roles (V1.0 compatibility & multi-role support within same tenant)
+  const roleQuery = supabase
     .from("user_roles")
     .select("expires_at, roles(name)")
     .eq("user_id", userId);
+  const { data: roleRows, error: roleError } = await roleQuery;
 
-  if (roleError) {
+  if (roleError && roles.length === 0) {
     throw new ApiError(500, "Failed to load user roles");
   }
 
-  const roles: ClientRole[] = [];
   for (const row of roleRows ?? []) {
     const typedRow = row as unknown as {
       expires_at: string | null;
@@ -98,23 +188,44 @@ export async function authenticateRequest(
     const roleObj = Array.isArray(typedRow.roles)
       ? typedRow.roles[0]
       : typedRow.roles;
-    if (roleObj?.name) {
+    if (roleObj?.name && !roles.includes(roleObj.name)) {
       roles.push(roleObj.name);
     }
   }
 
-  const { data: emp } = await supabase
+  // 3. Fallback tenant resolution from employees / company_settings if V2 migration hasn't been applied yet
+  let empQuery = supabase
     .from("employees")
-    .select("id")
-    .eq("user_id", userId)
-    .maybeSingle();
+    .select("id, tenant_id")
+    .eq("user_id", userId);
+  if (tenantId) {
+    empQuery = empQuery.eq("tenant_id", tenantId);
+  }
+  const { data: emp } = await empQuery.maybeSingle();
+  const empRow = emp as { id?: string; tenant_id?: string | null } | null;
+  if (!tenantId && empRow?.tenant_id) {
+    tenantId = empRow.tenant_id;
+  }
 
-  return {
+  const auth: AuthContext = {
     userId,
     email: userResult.user.email ?? null,
     roles,
-    employeeId: (emp as { id: string } | null)?.id ?? null,
+    employeeId: empRow?.id ?? null,
+    tenantId,
+    tenantStatus,
+    deploymentModel,
+    setupCompleted,
   };
+
+  if (tenantId && !ACTIVE_TENANT_STATUSES.has(tenantStatus)) {
+    throw new ApiError(
+      403,
+      `Workspace is currently ${tenantStatus.replace(/_/g, " ")}`
+    );
+  }
+
+  return auth;
 }
 
 export function assertHasAnyRole(

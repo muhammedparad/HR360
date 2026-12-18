@@ -9,11 +9,13 @@ import {
   TableSkeleton,
   useDelayedSkeleton,
 } from "@hr360/ui";
-import { ChevronRight, Layers, Plus, Search, Users } from "lucide-react";
+import { ChevronRight, Layers, Mail, Plus, Search, Upload, Users } from "lucide-react";
 import {
   EmployeeOnboardingModal,
   type ExistingEmployee,
 } from "../components/EmployeeOnboardingModal";
+import { EmployeeImportModal } from "../components/EmployeeImportModal";
+import { InvitationCentreModal } from "../components/InvitationCentreModal";
 import { useAuth } from "../context/AuthContext";
 import { TRANSLATIONS, type Locale } from "../i18n/translations";
 
@@ -31,6 +33,8 @@ export function EmployeesPage({ locale }: { locale: Locale }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [invitesOpen, setInvitesOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] =
     useState<ExistingEmployee | null>(null);
 
@@ -148,14 +152,32 @@ export function EmployeesPage({ locale }: { locale: Locale }) {
         </div>
 
         {isHr ? (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="btn-primary"
-          >
-            <Plus size={16} />
-            {t.addEmployee}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="btn-ghost"
+            >
+              <Upload size={16} />
+              {isAr ? "استيراد" : "Import"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setInvitesOpen(true)}
+              className="btn-ghost"
+            >
+              <Mail size={16} />
+              {isAr ? "الدعوات" : "Invitations"}
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="btn-primary"
+            >
+              <Plus size={16} />
+              {t.addEmployee}
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -280,6 +302,19 @@ export function EmployeesPage({ locale }: { locale: Locale }) {
         existingEmployees={employees}
         onClose={() => setModalOpen(false)}
         onSaved={loadEmployees}
+      />
+
+      <EmployeeImportModal
+        open={importOpen}
+        locale={locale}
+        onClose={() => setImportOpen(false)}
+        onImported={loadEmployees}
+      />
+
+      <InvitationCentreModal
+        open={invitesOpen}
+        locale={locale}
+        onClose={() => setInvitesOpen(false)}
       />
     </div>
   );

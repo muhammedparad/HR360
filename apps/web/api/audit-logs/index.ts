@@ -15,11 +15,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const auth = await authenticateRequest(req, supabase);
     assertHasAnyRole(auth, ["hr_manager", "support_observer"]);
 
-    const { data, error } = await supabase
+    let query = supabase
       .from("audit_logs")
       .select("id, actor_user_id, action, resource_type, resource_id, metadata, created_at")
       .order("created_at", { ascending: false })
       .limit(100);
+    if (auth.tenantId) query = query.eq("tenant_id", auth.tenantId);
+
+    const { data, error } = await query;
 
     if (error) return res.status(500).json({ error: error.message });
     return res.status(200).json({ logs: data ?? [] });

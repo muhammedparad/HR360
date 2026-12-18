@@ -12,12 +12,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const auth = await authenticateRequest(req, supabase);
 
     if (req.method === "GET") {
-      const { data, error } = await supabase
+      let query = supabase
         .from("notifications")
         .select("*")
         .eq("user_id", auth.userId)
         .order("created_at", { ascending: false })
         .limit(50);
+      if (auth.tenantId) query = query.eq("tenant_id", auth.tenantId);
+
+      const { data, error } = await query;
 
       if (error) return res.status(500).json({ error: error.message });
       return res.status(200).json({ notifications: data ?? [] });
@@ -28,13 +31,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!parsed.success) {
         return res.status(400).json({ error: parsed.error.flatten() });
       }
-      const { data, error } = await supabase
+      let query = supabase
         .from("notifications")
         .update({ is_read: true })
         .eq("id", parsed.data.notificationId)
-        .eq("user_id", auth.userId)
-        .select("*")
-        .single();
+        .eq("user_id", auth.userId);
+      if (auth.tenantId) query = query.eq("tenant_id", auth.tenantId);
+      const { data, error } = await query.select("*").single();
       if (error) return res.status(400).json({ error: error.message });
       return res.status(200).json({ notification: data });
     }

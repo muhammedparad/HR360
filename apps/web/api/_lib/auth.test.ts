@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
   ApiError,
+  assertActiveTenant,
   assertHasAnyRole,
+  assertSameTenant,
   extractBearerToken,
   sha256Hex,
   verifyOperatorSignature,
+  type AuthContext,
 } from "./auth.js";
 import type { VercelRequest } from "@vercel/node";
 
@@ -22,11 +25,15 @@ test("extractBearerToken parses valid Bearer header and rejects missing/malforme
 });
 
 test("assertHasAnyRole blocks unauthorized privilege escalation with 403", () => {
-  const employeeAuth = {
+  const employeeAuth: AuthContext = {
     userId: "u1",
     email: "emp@example.om",
     roles: ["employee" as const],
     employeeId: "e1",
+    tenantId: "t1",
+    tenantStatus: "active",
+    deploymentModel: "central_saas",
+    setupCompleted: true,
   };
 
   assert.throws(
@@ -72,5 +79,35 @@ test("verifyOperatorSignature cryptographically validates Digital Petti operator
       signingSecret: secret,
     }),
     false
+  );
+});
+
+test("assertSameTenant and assertActiveTenant block cross-tenant and suspended access", () => {
+  const tenantAAuth: AuthContext = {
+    userId: "u1",
+    email: "hr@companya.om",
+    roles: ["hr_manager"],
+    employeeId: "e1",
+    tenantId: "tenant-a",
+    tenantStatus: "active",
+    deploymentModel: "central_saas",
+    setupCompleted: true,
+  };
+
+  assert.equal(assertActiveTenant(tenantAAuth), "tenant-a");
+  assert.doesNotThrow(() => assertSameTenant(tenantAAuth, "tenant-a"));
+
+  assert.throws(
+    () => assertSameTenant(tenantAAuth, "tenant-b"),
+    (err: unknown) => err instanceof ApiError && err.statusCode === 403
+  );
+
+  const suspendedAuth: AuthContext = {
+    ...tenantAAuth,
+    tenantStatus: "suspended",
+  };
+  assert.throws(
+    () => assertActiveTenant(suspendedAuth),
+    (err: unknown) => err instanceof ApiError && err.statusCode === 403
   );
 });

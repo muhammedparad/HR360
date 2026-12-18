@@ -13,27 +13,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const auth = await authenticateRequest(req, supabase);
 
     if (req.method === "GET") {
-      const { data, error } = await supabase
-        .from("company_settings")
-        .select("*")
-        .limit(1)
-        .maybeSingle();
+      let settingsQuery = supabase.from("company_settings").select("*");
+      if (auth.tenantId) settingsQuery = settingsQuery.eq("tenant_id", auth.tenantId);
+      const { data, error } = await settingsQuery.limit(1).maybeSingle();
       if (error) return res.status(500).json({ error: error.message });
 
+      let historyQuery = supabase
+        .from("company_settings_history")
+        .select("id, changed_by, change_reason, created_at")
+        .order("created_at", { ascending: false })
+        .limit(10);
+      let payrollCountQuery = supabase
+        .from("payroll_records")
+        .select("id", { count: "exact", head: true });
+      let structCountQuery = supabase
+        .from("salary_structures")
+        .select("id", { count: "exact", head: true });
+      if (auth.tenantId) {
+        historyQuery = historyQuery.eq("tenant_id", auth.tenantId);
+        payrollCountQuery = payrollCountQuery.eq("tenant_id", auth.tenantId);
+        structCountQuery = structCountQuery.eq("tenant_id", auth.tenantId);
+      }
+
       const [{ data: history }, { count: payrollCount }, { count: structCount }] =
-        await Promise.all([
-          supabase
-            .from("company_settings_history")
-            .select("id, changed_by, change_reason, created_at")
-            .order("created_at", { ascending: false })
-            .limit(10),
-          supabase
-            .from("payroll_records")
-            .select("id", { count: "exact", head: true }),
-          supabase
-            .from("salary_structures")
-            .select("id", { count: "exact", head: true }),
-        ]);
+        await Promise.all([historyQuery, payrollCountQuery, structCountQuery]);
 
       return res.status(200).json({
         settings: data,
@@ -53,11 +56,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const input = parsed.data;
       const currencyCfg = getCurrencyConfig(input.defaultCurrency);
-      const { data: existing } = await supabase
+      let existingQuery = supabase
         .from("company_settings")
-        .select("id, payroll_settings")
-        .limit(1)
-        .maybeSingle();
+        .select("id, payroll_settings");
+      if (auth.tenantId) existingQuery = existingQuery.eq("tenant_id", auth.tenantId);
+      const { data: existing } = await existingQuery.limit(1).maybeSingle();
 
       if (!existing) {
         return res.status(404).json({ error: "company_settings not initialized" });
@@ -98,6 +101,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: "company_settings.updated",
         resource_type: "company_settings",

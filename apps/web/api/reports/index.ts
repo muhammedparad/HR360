@@ -17,6 +17,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const isHrManager = auth.roles.includes("hr_manager");
     const todayIso = new Date().toISOString().slice(0, 10);
+    const scopeTenant = <T,>(q: T): T =>
+      auth.tenantId
+        ? (q as unknown as { eq: (col: string, val: string) => T }).eq(
+            "tenant_id",
+            auth.tenantId
+          )
+        : q;
 
     const [
       settingsRes,
@@ -35,71 +42,88 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       paymentRes,
       adjRes,
     ] = await Promise.all([
-      supabase
-        .from("company_settings")
-        .select("company_name, company_name_ar, default_currency, currency_decimal_places")
+      scopeTenant(
+        supabase
+          .from("company_settings")
+          .select("company_name, company_name_ar, default_currency, currency_decimal_places")
+      )
         .limit(1)
         .maybeSingle(),
-      supabase
-        .from("employees")
-        .select(
-          "id, employee_code, full_name, full_name_ar, work_email, phone, employment_status, employment_type, hire_date, termination_date, department_id, designation_id, branch_id, reporting_manager_id, account_status, created_at"
-        )
-        .order("full_name"),
-      supabase.from("departments").select("id, name, name_ar").order("name"),
-      supabase.from("designations").select("id, title, title_ar").order("title"),
-      supabase
-        .from("attendance_records")
-        .select(
-          "id, employee_id, attendance_date, check_in_at, check_out_at, status, verification_status, worked_minutes, overtime_minutes, correction_reason, verification_notes"
-        )
+      scopeTenant(
+        supabase
+          .from("employees")
+          .select(
+            "id, employee_code, full_name, full_name_ar, work_email, phone, employment_status, employment_type, hire_date, termination_date, department_id, designation_id, branch_id, manager_id, account_status, created_at"
+          )
+      ).order("full_name"),
+      scopeTenant(supabase.from("departments").select("id, name, name_ar")).order("name"),
+      scopeTenant(supabase.from("designations").select("id, title, title_ar")).order("title"),
+      scopeTenant(
+        supabase
+          .from("attendance_records")
+          .select(
+            "id, employee_id, attendance_date, check_in_at, check_out_at, status, verification_status, worked_minutes, overtime_minutes, correction_reason, verification_notes"
+          )
+      )
         .order("attendance_date", { ascending: false })
         .limit(500),
-      supabase
-        .from("leave_requests")
-        .select(
-          "id, employee_id, leave_type_id, start_date, end_date, total_days, status, reason, review_notes, reviewed_at, created_at, leave_types(name, name_ar, is_paid)"
-        )
+      scopeTenant(
+        supabase
+          .from("leave_requests")
+          .select(
+            "id, employee_id, leave_type_id, start_date, end_date, total_days, status, reason, review_notes, reviewed_at, created_at, leave_types(name, name_ar, is_paid)"
+          )
+      )
         .order("created_at", { ascending: false })
         .limit(500),
-      supabase
-        .from("leave_balances")
-        .select(
-          "id, employee_id, leave_type_id, year, entitled_days, used_days, pending_days, leave_types(name, name_ar)"
-        ),
-      supabase
-        .from("employee_documents")
-        .select("*, document_categories(name)")
+      scopeTenant(
+        supabase
+          .from("leave_balances")
+          .select(
+            "id, employee_id, leave_type_id, year, entitled_days, used_days, pending_days, leave_types(name, name_ar)"
+          )
+      ),
+      scopeTenant(
+        supabase
+          .from("employee_documents")
+          .select("*, document_categories(name)")
+      )
         .order("created_at", { ascending: false })
         .limit(500),
-      supabase
-        .from("audit_logs")
-        .select("id, actor_user_id, action, resource_type, resource_id, metadata, created_at")
+      scopeTenant(
+        supabase
+          .from("audit_logs")
+          .select("id, actor_user_id, action, resource_type, resource_id, metadata, created_at")
+      )
         .order("created_at", { ascending: false })
         .limit(200),
-      supabase
-        .from("notifications")
-        .select("*")
+      scopeTenant(supabase.from("notifications").select("*"))
         .order("created_at", { ascending: false })
         .limit(100),
       isHrManager
-        ? supabase.from("salary_structures").select("*").order("effective_from", { ascending: false })
+        ? scopeTenant(supabase.from("salary_structures").select("*")).order("effective_from", {
+            ascending: false,
+          })
         : Promise.resolve({ data: [] }),
       isHrManager
-        ? supabase.from("payroll_periods").select("*").order("period_start", { ascending: false })
+        ? scopeTenant(supabase.from("payroll_periods").select("*")).order("period_start", {
+            ascending: false,
+          })
         : Promise.resolve({ data: [] }),
       isHrManager
-        ? supabase
-            .from("payroll_records")
-            .select("*")
+        ? scopeTenant(supabase.from("payroll_records").select("*"))
             .order("created_at", { ascending: false })
             .limit(500)
         : Promise.resolve({ data: [] }),
       isHrManager
-        ? supabase.from("payroll_payments").select("*").order("created_at", { ascending: false }).limit(300)
+        ? scopeTenant(supabase.from("payroll_payments").select("*"))
+            .order("created_at", { ascending: false })
+            .limit(300)
         : Promise.resolve({ data: [] }),
       isHrManager
-        ? supabase.from("payroll_adjustments").select("*").order("created_at", { ascending: false }).limit(300)
+        ? scopeTenant(supabase.from("payroll_adjustments").select("*"))
+            .order("created_at", { ascending: false })
+            .limit(300)
         : Promise.resolve({ data: [] }),
     ]);
 

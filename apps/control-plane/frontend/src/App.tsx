@@ -39,6 +39,9 @@ interface ClientItem {
   companyName: string;
   primaryContactEmail: string;
   status: string;
+  deploymentModel?: "central_saas" | "dedicated_enterprise";
+  workspaceStatus?: string;
+  invitationStatus?: string;
 }
 
 interface InstallationItem {
@@ -94,6 +97,7 @@ export function App() {
     companyName: "",
     primaryContactName: "",
     primaryContactEmail: "",
+    deploymentModel: "central_saas" as "central_saas" | "dedicated_enterprise",
   });
 
   async function refreshAll() {
@@ -142,10 +146,16 @@ export function App() {
 
   async function handleCreateClient(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch(`${API_BASE}/v1/clients`, {
+    const res = await fetch(`${API_BASE}/v1/clients/provision`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newClient),
+      body: JSON.stringify({
+        companyCode: newClient.companyCode,
+        companyName: newClient.companyName,
+        hrManagerName: newClient.primaryContactName,
+        hrManagerEmail: newClient.primaryContactEmail,
+        deploymentModel: newClient.deploymentModel,
+      }),
     });
     if (res.ok) {
       setNewClient({
@@ -153,9 +163,27 @@ export function App() {
         companyName: "",
         primaryContactName: "",
         primaryContactEmail: "",
+        deploymentModel: "central_saas",
       });
       await refreshAll();
     }
+  }
+
+  async function handleRetryInvite(clientId: string) {
+    await fetch(`${API_BASE}/v1/clients/${clientId}/retry-invite`, {
+      method: "POST",
+    });
+    await refreshAll();
+  }
+
+  async function handleToggleStatus(client: ClientItem) {
+    const next = client.workspaceStatus === "suspended" ? "active" : "suspended";
+    await fetch(`${API_BASE}/v1/clients/${client.id}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceStatus: next }),
+    });
+    await refreshAll();
   }
 
   const navItems: Array<{ key: TabKey; label: string; icon: typeof LayoutDashboard }> = [
@@ -363,10 +391,10 @@ export function App() {
             ) : null}
 
             {tab === "clients" ? (
-              <Card title="Clients">
+              <Card title="Clients & Tenant Provisioning">
                 <form
                   onSubmit={handleCreateClient}
-                  className="mb-4 grid gap-2 md:grid-cols-5"
+                  className="mb-4 grid gap-2 md:grid-cols-6"
                 >
                   <input
                     required
@@ -394,7 +422,7 @@ export function App() {
                   />
                   <input
                     required
-                    placeholder="Contact Name"
+                    placeholder="HR Manager Name"
                     value={newClient.primaryContactName}
                     onChange={(e) =>
                       setNewClient({
@@ -407,7 +435,7 @@ export function App() {
                   <input
                     required
                     type="email"
-                    placeholder="Contact Email"
+                    placeholder="HR Manager Email"
                     value={newClient.primaryContactEmail}
                     onChange={(e) =>
                       setNewClient({
@@ -417,8 +445,23 @@ export function App() {
                     }
                     className="rounded-lg border px-3 py-2 text-sm"
                   />
+                  <select
+                    value={newClient.deploymentModel}
+                    onChange={(e) =>
+                      setNewClient({
+                        ...newClient,
+                        deploymentModel: e.target.value as
+                          | "central_saas"
+                          | "dedicated_enterprise",
+                      })
+                    }
+                    className="rounded-lg border px-3 py-2 text-sm"
+                  >
+                    <option value="central_saas">Central SaaS</option>
+                    <option value="dedicated_enterprise">Dedicated Enterprise</option>
+                  </select>
                   <button type="submit" className="button button-primary">
-                    Add Client
+                    Provision Tenant
                   </button>
                 </form>
                 <div className="table-scroll">
@@ -427,8 +470,11 @@ export function App() {
                       <tr>
                         <th>CODE</th>
                         <th>COMPANY</th>
-                        <th>CONTACT</th>
+                        <th>HR MANAGER</th>
+                        <th>MODEL</th>
                         <th>STATUS</th>
+                        <th>INVITATION</th>
+                        <th>ACTIONS</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -437,8 +483,46 @@ export function App() {
                           <td className="font-mono">{c.companyCode}</td>
                           <td>{c.companyName}</td>
                           <td>{c.primaryContactEmail}</td>
+                          <td>{c.deploymentModel ?? "central_saas"}</td>
                           <td>
-                            <StatusPill label={c.status} tone="neutral" />
+                            <StatusPill
+                              label={c.workspaceStatus ?? c.status}
+                              tone={
+                                (c.workspaceStatus ?? c.status) === "suspended"
+                                  ? "warning"
+                                  : "healthy"
+                              }
+                            />
+                          </td>
+                          <td>
+                            <StatusPill
+                              label={c.invitationStatus ?? "pending"}
+                              tone={
+                                c.invitationStatus === "failed"
+                                  ? "warning"
+                                  : "healthy"
+                              }
+                            />
+                          </td>
+                          <td className="flex gap-2">
+                            {c.invitationStatus !== "activated" ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRetryInvite(c.id)}
+                                className="rounded border px-2 py-1 text-xs"
+                              >
+                                Retry Invite
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleStatus(c)}
+                              className="rounded border px-2 py-1 text-xs"
+                            >
+                              {c.workspaceStatus === "suspended"
+                                ? "Activate"
+                                : "Suspend"}
+                            </button>
                           </td>
                         </tr>
                       ))}

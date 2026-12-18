@@ -654,3 +654,135 @@ export function formatMinorUnits(
   const frac = String(abs % factor).padStart(decimals, "0");
   return `${sign}${whole}.${frac} ${currencyCode.toUpperCase()}`;
 }
+
+/**
+ * ==============================================================================
+ * HR360 V2.0 — Multi-Tenancy, Provisioning, Onboarding, Email & Import Contracts
+ * ==============================================================================
+ */
+export const DeploymentModelSchema = z.enum([
+  "central_saas",
+  "dedicated_enterprise",
+]);
+export type DeploymentModel = z.infer<typeof DeploymentModelSchema>;
+
+export function resolveDeploymentMode(raw?: string | null): DeploymentModel {
+  return raw === "dedicated_enterprise" ? "dedicated_enterprise" : "central_saas";
+}
+
+export const TenantStatusSchema = z.enum([
+  "provisioning",
+  "pending_hr_activation",
+  "setup_in_progress",
+  "active",
+  "suspended",
+  "expired",
+  "offboarding",
+  "archived",
+]);
+export type TenantStatus = z.infer<typeof TenantStatusSchema>;
+
+export const MembershipStatusSchema = z.enum([
+  "active",
+  "invited",
+  "suspended",
+  "revoked",
+  "expired",
+]);
+export type MembershipStatus = z.infer<typeof MembershipStatusSchema>;
+
+export const InvitationStatusSchema = z.enum([
+  "not_invited",
+  "pending",
+  "queued",
+  "sending",
+  "accepted_by_provider",
+  "delivered",
+  "bounced",
+  "failed",
+  "expired",
+  "activated",
+  "revoked",
+]);
+export type InvitationStatus = z.infer<typeof InvitationStatusSchema>;
+
+export const EmailTemplateIdSchema = z.enum([
+  "hr_manager_invitation",
+  "employee_invitation",
+  "invitation_reminder",
+  "password_reset",
+  "account_activated",
+  "account_disabled",
+  "leave_submitted",
+  "leave_approved",
+  "leave_rejected",
+  "attendance_correction",
+  "payslip_available",
+  "document_expiry",
+  "policy_acknowledgement",
+  "company_announcement",
+  "subscription_notification",
+]);
+export type EmailTemplateId = z.infer<typeof EmailTemplateIdSchema>;
+
+export const EmailJobStatusSchema = z.enum([
+  "queued",
+  "sending",
+  "accepted_by_provider",
+  "delivered",
+  "bounced",
+  "failed",
+]);
+export type EmailJobStatus = z.infer<typeof EmailJobStatusSchema>;
+
+export const ProvisionTenantSchema = z.object({
+  companyCode: z
+    .string()
+    .min(2)
+    .max(32)
+    .regex(/^[A-Z0-9_-]+$/i, "Alphanumeric, dash or underscore only"),
+  companyName: z.string().min(2).max(160),
+  companyNameAr: z.string().max(160).optional(),
+  deploymentModel: DeploymentModelSchema.default("central_saas"),
+  subscriptionPlan: z.string().min(2).max(60).default("standard"),
+  country: z.string().min(2).max(60).default("OM"),
+  hrManagerName: z.string().min(2).max(160),
+  hrManagerEmail: z.string().email(),
+  defaultCurrency: z.string().min(3).max(3).default("OMR"),
+  defaultLanguage: z.enum(["en", "ar"]).default("en"),
+});
+export type ProvisionTenantInput = z.infer<typeof ProvisionTenantSchema>;
+
+export const BulkInviteRequestSchema = z.object({
+  employeeIds: z.array(z.string().uuid()).min(1).max(200),
+  resend: z.boolean().default(false),
+});
+
+export const ImportEmployeeRowSchema = z.object({
+  employeeCode: z.string().min(1).max(40),
+  fullName: z.string().min(2).max(160),
+  fullNameAr: z.string().max(160).optional(),
+  personalEmail: z.string().email().optional().or(z.literal("")),
+  workEmail: z.string().email().optional().or(z.literal("")),
+  phone: z.string().min(4).max(32),
+  hireDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  employmentType: z
+    .enum(["full_time", "part_time", "contract", "temporary"])
+    .default("full_time"),
+  employmentStatus: z
+    .enum(["active", "probation", "on_leave", "suspended", "terminated"])
+    .default("active"),
+  departmentName: z.string().max(120).optional(),
+  designationTitle: z.string().max(120).optional(),
+  reportingManagerCode: z.string().max(40).optional(),
+  basicSalary: z.union([z.number().min(0), z.string()]).optional(),
+  notes: z.string().max(1000).optional(),
+});
+export type ImportEmployeeRow = z.infer<typeof ImportEmployeeRowSchema>;
+
+export const SetupWizardSaveSchema = z.object({
+  currentStep: z.number().int().min(1).max(6),
+  markComplete: z.boolean().default(false),
+  stepData: z.record(z.unknown()),
+});
+

@@ -22,10 +22,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     ]);
 
     if (req.method === "GET") {
+      let branchesQ = supabase.from("branches").select("*").order("name");
+      let deptsQ = supabase.from("departments").select("*").order("name");
+      let desigQ = supabase.from("designations").select("*").order("title");
+      if (auth.tenantId) {
+        branchesQ = branchesQ.eq("tenant_id", auth.tenantId);
+        deptsQ = deptsQ.eq("tenant_id", auth.tenantId);
+        desigQ = desigQ.eq("tenant_id", auth.tenantId);
+      }
       const [branches, departments, designations] = await Promise.all([
-        supabase.from("branches").select("*").order("name"),
-        supabase.from("departments").select("*").order("name"),
-        supabase.from("designations").select("*").order("title"),
+        branchesQ,
+        deptsQ,
+        desigQ,
       ]);
       return res.status(200).json({
         branches: branches.data ?? [],
@@ -46,6 +54,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { data, error } = await supabase
           .from("branches")
           .insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             name: parsed.data.name,
             name_ar: parsed.data.nameAr ?? null,
             code: parsed.data.code ?? null,
@@ -65,6 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { data, error } = await supabase
           .from("departments")
           .insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             name: parsed.data.name,
             name_ar: parsed.data.nameAr ?? null,
             parent_id: parsed.data.parentId ?? null,
@@ -83,6 +93,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { data, error } = await supabase
           .from("designations")
           .insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             title: parsed.data.title,
             title_ar: parsed.data.titleAr ?? null,
             level: parsed.data.level ?? null,

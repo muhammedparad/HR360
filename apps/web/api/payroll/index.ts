@@ -36,21 +36,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     assertHasAnyRole(auth, ["hr_manager", "line_manager", "employee"]);
 
     const isHr = auth.roles.includes("hr_manager");
+    const scopeTenant = <T,>(q: T): T =>
+      auth.tenantId
+        ? (q as unknown as { eq: (col: string, val: string) => T }).eq(
+            "tenant_id",
+            auth.tenantId
+          )
+        : q;
+    const tenantPatch: { tenant_id?: string } = auth.tenantId
+      ? { tenant_id: auth.tenantId }
+      : {};
 
     if (req.method === "GET") {
-      let recQuery = supabase
-        .from("payroll_records")
-        .select(
-          "id, payroll_period_id, employee_id, currency, basic_salary, total_earnings, total_deductions, net_salary, breakdown, created_at, employees(full_name, full_name_ar, employee_code, departments(name)), payroll_periods(period_code, start_date, end_date, payment_date, status, approved_at, version)"
-        )
-        .order("created_at", { ascending: false });
+      let recQuery = scopeTenant(
+        supabase
+          .from("payroll_records")
+          .select(
+            "id, payroll_period_id, employee_id, currency, basic_salary, total_earnings, total_deductions, net_salary, breakdown, created_at, employees(full_name, full_name_ar, employee_code, departments(name)), payroll_periods(period_code, start_date, end_date, payment_date, status, approved_at, version)"
+          )
+      ).order("created_at", { ascending: false });
 
-      let payQuery = supabase
-        .from("payroll_payments")
-        .select(
-          "*, employees(full_name, employee_code), payroll_periods(period_code)"
-        )
-        .order("created_at", { ascending: false });
+      let payQuery = scopeTenant(
+        supabase
+          .from("payroll_payments")
+          .select(
+            "*, employees(full_name, employee_code), payroll_periods(period_code)"
+          )
+      ).order("created_at", { ascending: false });
 
       if (!isHr) {
         if (!auth.employeeId) {
@@ -77,40 +89,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         paymentsRes,
         settingsRes,
       ] = await Promise.all([
-        supabase
-          .from("payroll_periods")
-          .select("*")
-          .order("start_date", { ascending: false }),
+        scopeTenant(supabase.from("payroll_periods").select("*")).order(
+          "start_date",
+          { ascending: false }
+        ),
         recQuery,
         isHr
-          ? supabase
-              .from("salary_structures")
-              .select(
-                "*, salary_components(*), employees(id, full_name, employee_code, department_id)"
-              )
+          ? scopeTenant(
+              supabase
+                .from("salary_structures")
+                .select(
+                  "*, salary_components(*), employees(id, full_name, employee_code, department_id)"
+                )
+            )
               .order("effective_from", { ascending: false })
               .order("created_at", { ascending: false })
           : Promise.resolve({ data: [] }),
         isHr
-          ? supabase
-              .from("payroll_component_catalog")
-              .select("*")
+          ? scopeTenant(supabase.from("payroll_component_catalog").select("*"))
               .order("component_type")
               .order("name")
           : Promise.resolve({ data: [] }),
         isHr
-          ? supabase
-              .from("payroll_adjustments")
-              .select(
-                "*, employees(full_name, employee_code), payroll_periods(period_code)"
-              )
-              .order("created_at", { ascending: false })
+          ? scopeTenant(
+              supabase
+                .from("payroll_adjustments")
+                .select(
+                  "*, employees(full_name, employee_code), payroll_periods(period_code)"
+                )
+            ).order("created_at", { ascending: false })
           : Promise.resolve({ data: [] }),
         payQuery,
         isHr
-          ? supabase
-              .from("company_settings")
-              .select("default_currency, payroll_settings")
+          ? scopeTenant(
+              supabase
+                .from("company_settings")
+                .select("default_currency, payroll_settings")
+            )
               .limit(1)
               .maybeSingle()
           : Promise.resolve({ data: null }),
@@ -182,20 +197,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         const s = parsedStruct.data;
-        // Preserve historical salary structures by closing previous active version
-        await supabase
-          .from("salary_structures")
-          .update({
-            is_active: false,
-            status: "historical",
-            effective_to: s.effectiveFrom,
-          })
-          .eq("employee_id", s.employeeId)
-          .eq("is_active", true);
+        if (auth.tenantId) {
+          const { data: empCheck } = await supabase
+            .from("employees")
+            .select("id")
+            .eq("id", s.employeeId)
+            .eq("tenant_id", auth.tenantId)
+            .maybeSingle();
+          if (!empCheck) {
+            return res.status(403).json({ error: "Selected employee is outside this workspace." });
+          }
+        }
+        await scopeTenant(
+          supabase
+            .from("salary_structures")
+            .update({
+              is_active: false,
+              status: "historical",
+              effective_to: s.effectiveFrom,
+            })
+            .eq("employee_id", s.employeeId)
+            .eq("is_active", true)
+        );
 
         const { data: struct, error } = await supabase
           .from("salary_structures")
           .insert({
+            ...tenantPatch,
             employee_id: s.employeeId,
             currency: s.currency,
             basic_salary: s.basicSalary,
@@ -215,6 +243,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (s.components.length > 0) {
           await supabase.from("salary_components").insert(
             s.components.map((c) => ({
+              ...tenantPatch,
               salary_structure_id: struct.id,
               name: c.name,
               name_ar: c.nameAr ?? null,
@@ -225,6 +254,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: "salary_structure.created",
           resource_type: "salary_structures",
@@ -243,6 +273,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         const c = parsedCat.data;
         const payload = {
+          ...tenantPatch,
           name: c.name,
           name_ar: c.nameAr ?? null,
           component_type: c.componentType,
@@ -251,10 +282,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           is_active: c.isActive,
         };
         const { data, error } = c.id
-          ? await supabase
-              .from("payroll_component_catalog")
-              .update(payload)
-              .eq("id", c.id)
+          ? await scopeTenant(
+              supabase.from("payroll_component_catalog").update(payload).eq("id", c.id)
+            )
               .select("*")
               .single()
           : await supabase
@@ -274,9 +304,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .status(400)
             .json({ error: "Please verify your payroll settings values." });
         }
-        const { data: existing, error: fetchErr } = await supabase
-          .from("company_settings")
-          .select("id")
+        const { data: existing, error: fetchErr } = await scopeTenant(
+          supabase.from("company_settings").select("id")
+        )
           .limit(1)
           .single();
 
@@ -298,6 +328,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (error) return res.status(400).json({ error: error.message });
 
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: "payroll_settings.updated",
           resource_type: "company_settings",
@@ -314,11 +345,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         const a = parsedAdj.data;
-        const { data: periodRow } = await supabase
-          .from("payroll_periods")
-          .select("id, status, currency")
-          .eq("id", a.payrollPeriodId)
-          .single();
+        if (auth.tenantId) {
+          const { data: empCheck } = await supabase
+            .from("employees")
+            .select("id")
+            .eq("id", a.employeeId)
+            .eq("tenant_id", auth.tenantId)
+            .maybeSingle();
+          if (!empCheck) {
+            return res.status(403).json({ error: "Selected employee is outside this workspace." });
+          }
+        }
+        const { data: periodRow } = await scopeTenant(
+          supabase
+            .from("payroll_periods")
+            .select("id, status, currency")
+            .eq("id", a.payrollPeriodId)
+        ).single();
         if (!periodRow) {
           return res.status(404).json({ error: "Selected payroll period not found." });
         }
@@ -335,6 +378,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { data: adj, error } = await supabase
           .from("payroll_adjustments")
           .insert({
+            ...tenantPatch,
             payroll_period_id: a.payrollPeriodId,
             employee_id: a.employeeId,
             component_name: a.componentName.trim(),
@@ -361,6 +405,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: "payroll_adjustment.created",
           resource_type: "payroll_adjustments",
@@ -378,11 +423,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!parsedRev.success) {
           return res.status(400).json({ error: "Invalid adjustment review request." });
         }
-        const { data: current } = await supabase
-          .from("payroll_adjustments")
-          .select("*")
-          .eq("id", parsedRev.data.adjustmentId)
-          .single();
+        const { data: current } = await scopeTenant(
+          supabase
+            .from("payroll_adjustments")
+            .select("*")
+            .eq("id", parsedRev.data.adjustmentId)
+        ).single();
         if (!current) {
           return res.status(404).json({ error: "Adjustment not found." });
         }
@@ -405,6 +451,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         if (error) return res.status(400).json({ error: error.message });
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: `payroll_adjustment.${parsedRev.data.decision}`,
           resource_type: "payroll_adjustments",
@@ -423,10 +470,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return res.status(400).json({ error: "Start and end dates are required." });
         }
 
-        let empQuery = supabase
-          .from("employees")
-          .select("id, full_name, employee_code, employment_status, hire_date, termination_date")
-          .in("employment_status", ["active", "probation", "on_leave"]);
+        let empQuery = scopeTenant(
+          supabase
+            .from("employees")
+            .select("id, full_name, employee_code, employment_status, hire_date, termination_date")
+            .in("employment_status", ["active", "probation", "on_leave"])
+        );
         if (Array.isArray(employeeIds) && employeeIds.length > 0) {
           empQuery = empQuery.in("id", employeeIds);
         }
@@ -434,21 +483,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const [{ data: emps }, { data: structs }, { data: att }, { data: leaves }] =
           await Promise.all([
             empQuery,
-            supabase
-              .from("salary_structures")
-              .select("id, employee_id, effective_from, is_active")
-              .lte("effective_from", endDate)
-              .order("effective_from", { ascending: false }),
-            supabase
-              .from("attendance_records")
-              .select("employee_id, verification_status")
-              .gte("attendance_date", startDate)
-              .lte("attendance_date", endDate),
-            supabase
-              .from("leave_requests")
-              .select("employee_id, status")
-              .lte("start_date", endDate)
-              .gte("end_date", startDate),
+            scopeTenant(
+              supabase
+                .from("salary_structures")
+                .select("id, employee_id, effective_from, is_active")
+                .lte("effective_from", endDate)
+            ).order("effective_from", { ascending: false }),
+            scopeTenant(
+              supabase
+                .from("attendance_records")
+                .select("employee_id, verification_status")
+                .gte("attendance_date", startDate)
+                .lte("attendance_date", endDate)
+            ),
+            scopeTenant(
+              supabase
+                .from("leave_requests")
+                .select("employee_id, status")
+                .lte("start_date", endDate)
+                .gte("end_date", startDate)
+            ),
           ]);
 
         const empList = emps ?? [];
@@ -502,11 +556,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         const p = parsedPay.data;
-        const { data: rec } = await supabase
-          .from("payroll_records")
-          .select("id, net_salary, currency, payroll_periods(status)")
-          .eq("id", p.payrollRecordId)
-          .single();
+        const { data: rec } = await scopeTenant(
+          supabase
+            .from("payroll_records")
+            .select("id, net_salary, currency, payroll_periods(status)")
+            .eq("id", p.payrollRecordId)
+        ).single();
         if (!rec) {
           return res.status(404).json({ error: "Payroll record not found." });
         }
@@ -532,6 +587,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         const payload = {
+          ...tenantPatch,
           payroll_period_id: p.payrollPeriodId,
           payroll_record_id: p.payrollRecordId,
           employee_id: p.employeeId,
@@ -562,6 +618,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (error) return res.status(400).json({ error: error.message });
 
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: `payroll_payment.${p.status}`,
           resource_type: "payroll_payments",
@@ -588,11 +645,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
 
-        const { data: periodRow } = await supabase
-          .from("payroll_periods")
-          .select("id, status")
-          .eq("id", payrollPeriodId)
-          .single();
+        const { data: periodRow } = await scopeTenant(
+          supabase
+            .from("payroll_periods")
+            .select("id, status")
+            .eq("id", payrollPeriodId)
+        ).single();
         if (!periodRow || (periodRow.status !== "approved" && periodRow.status !== "paid")) {
           return res.status(400).json({
             error: "Bulk payment reconciliation is only allowed for approved payroll periods.",
@@ -672,6 +730,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         await supabase.from("audit_logs").insert({
+          ...tenantPatch,
           actor_user_id: auth.userId,
           action: "payroll_payments.bulk_reconciled",
           resource_type: "payroll_periods",
@@ -697,11 +756,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
 
-      const { data: existingPeriod } = await supabase
-        .from("payroll_periods")
-        .select("id")
-        .eq("period_code", parsed.data.periodCode)
-        .maybeSingle();
+      const { data: existingPeriod } = await scopeTenant(
+        supabase
+          .from("payroll_periods")
+          .select("id")
+          .eq("period_code", parsed.data.periodCode)
+      ).maybeSingle();
 
       if (existingPeriod) {
         return res.status(409).json({
@@ -709,9 +769,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
 
-      const { data: settingsRow } = await supabase
-        .from("company_settings")
-        .select("default_currency, payroll_settings")
+      const { data: settingsRow } = await scopeTenant(
+        supabase
+          .from("company_settings")
+          .select("default_currency, payroll_settings")
+      )
         .limit(1)
         .maybeSingle();
 
@@ -728,6 +790,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { data: period, error: pErr } = await supabase
         .from("payroll_periods")
         .insert({
+          ...tenantPatch,
           period_code: parsed.data.periodCode,
           start_date: parsed.data.startDate,
           end_date: parsed.data.endDate,
@@ -743,27 +806,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .json({ error: pErr?.message ?? "Could not create payroll period." });
       }
 
-      let empQuery = supabase
-        .from("employees")
-        .select("id, hire_date, termination_date, employment_status")
-        .in("employment_status", ["active", "probation", "on_leave"]);
+      let empQuery = scopeTenant(
+        supabase
+          .from("employees")
+          .select("id, hire_date, termination_date, employment_status")
+          .in("employment_status", ["active", "probation", "on_leave"])
+      );
       if (parsed.data.employeeIds && parsed.data.employeeIds.length > 0) {
         empQuery = empQuery.in("id", parsed.data.employeeIds);
       }
       const [{ data: employees }, { data: structures }, { data: approvedLeaves }] =
         await Promise.all([
           empQuery,
-          supabase
-            .from("salary_structures")
-            .select("*, salary_components(*)")
-            .lte("effective_from", parsed.data.endDate)
-            .order("effective_from", { ascending: false }),
-          supabase
-            .from("leave_requests")
-            .select("employee_id, total_days, leave_types(is_paid)")
-            .eq("status", "approved")
-            .lte("start_date", parsed.data.endDate)
-            .gte("end_date", parsed.data.startDate),
+          scopeTenant(
+            supabase
+              .from("salary_structures")
+              .select("*, salary_components(*)")
+              .lte("effective_from", parsed.data.endDate)
+          ).order("effective_from", { ascending: false }),
+          scopeTenant(
+            supabase
+              .from("leave_requests")
+              .select("employee_id, total_days, leave_types(is_paid)")
+              .eq("status", "approved")
+              .lte("start_date", parsed.data.endDate)
+              .gte("end_date", parsed.data.startDate)
+          ),
         ]);
 
       const totalPeriodDays = inclusiveDays(
@@ -868,6 +936,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         netSumMinor += toMinorUnits(totals.netSalary, s.currency);
 
         recordsToInsert.push({
+          ...tenantPatch,
           payroll_period_id: period.id,
           employee_id: eRow.id,
           currency: s.currency,
@@ -915,6 +984,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .single();
 
       await supabase.from("audit_logs").insert({
+        ...tenantPatch,
         actor_user_id: auth.userId,
         action: "payroll_period.generated",
         resource_type: "payroll_periods",
@@ -937,11 +1007,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .json({ error: "Invalid payroll approval request." });
       }
 
-      const { data: period } = await supabase
-        .from("payroll_periods")
-        .select("*")
-        .eq("id", parsed.data.periodId)
-        .single();
+      const { data: period } = await scopeTenant(
+        supabase
+          .from("payroll_periods")
+          .select("*")
+          .eq("id", parsed.data.periodId)
+      ).single();
       if (!period) {
         return res.status(404).json({ error: "Payroll period not found." });
       }
@@ -1036,6 +1107,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (finalRecs && finalRecs.length > 0) {
           await supabase.from("payroll_payments").upsert(
             finalRecs.map((fr) => ({
+              ...tenantPatch,
               payroll_period_id: period.id,
               payroll_record_id: (fr as { id: string }).id,
               employee_id: (fr as { employee_id: string }).employee_id,
@@ -1064,6 +1136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...tenantPatch,
         actor_user_id: auth.userId,
         action: `payroll_period.${parsed.data.status}`,
         resource_type: "payroll_periods",

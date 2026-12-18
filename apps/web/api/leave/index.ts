@@ -44,6 +44,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           "*, leave_types(name, name_ar), employees(id, full_name, employee_code)"
         );
 
+      if (auth.tenantId) {
+        reqQuery = reqQuery.eq("tenant_id", auth.tenantId);
+        balQuery = balQuery.eq("tenant_id", auth.tenantId);
+      }
+
       if (!isHr) {
         if (!auth.employeeId) {
           return res.status(200).json({
@@ -54,10 +59,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             employees: [],
           });
         }
-        const { data: reports } = await supabase
+        let reportsQ = supabase
           .from("employees")
           .select("id")
           .eq("manager_id", auth.employeeId);
+        if (auth.tenantId) reportsQ = reportsQ.eq("tenant_id", auth.tenantId);
+        const { data: reports } = await reportsQ;
         const allowedIds = [
           auth.employeeId,
           ...(reports ?? []).map((r) => (r as { id: string }).id),
@@ -66,24 +73,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         balQuery = balQuery.eq("employee_id", auth.employeeId);
       }
 
+      let typesQ = isHrAdmin
+        ? supabase.from("leave_types").select("*").order("name")
+        : supabase
+            .from("leave_types")
+            .select("*")
+            .eq("is_active", true)
+            .order("name");
+      let holidaysQ = supabase.from("holidays").select("*").order("holiday_date");
+      let empQ = supabase
+        .from("employees")
+        .select("id, full_name, employee_code, employment_status")
+        .order("full_name");
+      if (auth.tenantId) {
+        typesQ = typesQ.eq("tenant_id", auth.tenantId);
+        holidaysQ = holidaysQ.eq("tenant_id", auth.tenantId);
+        empQ = empQ.eq("tenant_id", auth.tenantId);
+      }
+
       const [requestsRes, balancesRes, typesRes, holidaysRes, employeesRes] =
         await Promise.all([
           reqQuery,
           balQuery,
-          isHrAdmin
-            ? supabase.from("leave_types").select("*").order("name")
-            : supabase
-                .from("leave_types")
-                .select("*")
-                .eq("is_active", true)
-                .order("name"),
-          supabase.from("holidays").select("*").order("holiday_date"),
-          isHr
-            ? supabase
-                .from("employees")
-                .select("id, full_name, employee_code, employment_status")
-                .order("full_name")
-            : Promise.resolve({ data: [] }),
+          typesQ,
+          holidaysQ,
+          isHr ? empQ : Promise.resolve({ data: [] }),
         ]);
 
       return res.status(200).json({
@@ -109,6 +123,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         const payload = {
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           code: parsed.data.code.toUpperCase(),
           name: parsed.data.name,
           name_ar: parsed.data.nameAr ?? null,
@@ -117,10 +132,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           is_active: parsed.data.isActive,
         };
         const { data, error } = parsed.data.id
-          ? await supabase
-              .from("leave_types")
-              .update(payload)
-              .eq("id", parsed.data.id)
+          ? await (auth.tenantId
+              ? supabase
+                  .from("leave_types")
+                  .update(payload)
+                  .eq("id", parsed.data.id)
+                  .eq("tenant_id", auth.tenantId)
+              : supabase.from("leave_types").update(payload).eq("id", parsed.data.id))
               .select("*")
               .single()
           : await supabase
@@ -130,6 +148,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               .single();
         if (error) return res.status(400).json({ error: error.message });
         await supabase.from("audit_logs").insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           actor_user_id: auth.userId,
           action: "leave_type.upserted",
           resource_type: "leave_types",
@@ -147,6 +166,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         const payload = {
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           name: parsed.data.name,
           name_ar: parsed.data.nameAr ?? null,
           holiday_date: parsed.data.holidayDate,
@@ -154,15 +174,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           hijri_date_label: parsed.data.hijriDateLabel ?? null,
         };
         const { data, error } = parsed.data.id
-          ? await supabase
-              .from("holidays")
-              .update(payload)
-              .eq("id", parsed.data.id)
+          ? await (auth.tenantId
+              ? supabase
+                  .from("holidays")
+                  .update(payload)
+                  .eq("id", parsed.data.id)
+                  .eq("tenant_id", auth.tenantId)
+              : supabase.from("holidays").update(payload).eq("id", parsed.data.id))
               .select("*")
               .single()
           : await supabase.from("holidays").insert(payload).select("*").single();
         if (error) return res.status(400).json({ error: error.message });
         await supabase.from("audit_logs").insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           actor_user_id: auth.userId,
           action: "holiday.upserted",
           resource_type: "holidays",
@@ -183,6 +207,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .from("leave_balances")
           .upsert(
             {
+              ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
               employee_id: parsed.data.employeeId,
               leave_type_id: parsed.data.leaveTypeId,
               year: parsed.data.year,
@@ -194,6 +219,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .single();
         if (error) return res.status(400).json({ error: error.message });
         await supabase.from("audit_logs").insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           actor_user_id: auth.userId,
           action: "leave_balance.updated",
           resource_type: "leave_balances",
@@ -232,6 +258,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!parsed.data.employeeId) {
           throw new ApiError(400, "Please select an employee for this leave entry.");
         }
+        if (auth.tenantId) {
+          const { data: empCheck } = await supabase
+            .from("employees")
+            .select("id")
+            .eq("id", parsed.data.employeeId)
+            .eq("tenant_id", auth.tenantId)
+            .maybeSingle();
+          if (!empCheck) {
+            throw new ApiError(403, "Selected employee does not belong to this workspace.");
+          }
+        }
         targetEmployeeId = parsed.data.employeeId;
         status = "approved";
         entryType = "hr_entry";
@@ -244,11 +281,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
       }
 
-      const { data: holidays } = await supabase
+      let holidaysQuery = supabase
         .from("holidays")
         .select("holiday_date")
         .gte("holiday_date", parsed.data.startDate)
         .lte("holiday_date", parsed.data.endDate);
+      if (auth.tenantId) holidaysQuery = holidaysQuery.eq("tenant_id", auth.tenantId);
+      const { data: holidays } = await holidaysQuery;
 
       const holidayDates = (holidays ?? []).map(
         (h) => (h as { holiday_date: string }).holiday_date
@@ -269,6 +308,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { data, error } = await supabase
         .from("leave_requests")
         .insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           employee_id: targetEmployeeId,
           leave_type_id: parsed.data.leaveTypeId,
           start_date: parsed.data.startDate,
@@ -287,6 +327,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: auditAction,
         resource_type: "leave_requests",
@@ -304,11 +345,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
 
-      const { data: targetReq } = await supabase
+      let targetReqQ = supabase
         .from("leave_requests")
         .select("id, employee_id, status, employees!leave_requests_employee_id_fkey(manager_id)")
-        .eq("id", parsed.data.requestId)
-        .single();
+        .eq("id", parsed.data.requestId);
+      if (auth.tenantId) targetReqQ = targetReqQ.eq("tenant_id", auth.tenantId);
+      const { data: targetReq } = await targetReqQ.single();
 
       if (!targetReq) {
         throw new ApiError(404, "Leave request not found");
@@ -356,7 +398,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
       }
 
-      const { data, error } = await supabase
+      let updLeaveQ = supabase
         .from("leave_requests")
         .update({
           status: parsed.data.decision,
@@ -364,13 +406,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           reviewed_at: new Date().toISOString(),
           review_notes: parsed.data.reviewNotes ?? null,
         })
-        .eq("id", parsed.data.requestId)
-        .select("*")
-        .single();
+        .eq("id", parsed.data.requestId);
+      if (auth.tenantId) updLeaveQ = updLeaveQ.eq("tenant_id", auth.tenantId);
+      const { data, error } = await updLeaveQ.select("*").single();
 
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: `leave_request.${parsed.data.decision}`,
         resource_type: "leave_requests",

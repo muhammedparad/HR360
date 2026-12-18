@@ -17,6 +17,11 @@ import supportRevokeHandler from "./api/support-access/revoke";
 import supportExchangeHandler from "./api/support-access/exchange";
 import offboardingHandler from "./api/export/offboarding";
 import heartbeatHandler from "./api/agent/heartbeat";
+import onboardingHandler from "./api/onboarding/index";
+import employeeImportHandler from "./api/employees/import";
+import employeeInvitationsHandler from "./api/employees/invitations";
+import invitationAcceptHandler from "./api/invitations/accept";
+import brevoWebhookHandler from "./api/webhooks/brevo";
 
 type RouteHandler = (req: VercelRequest, res: VercelResponse) => Promise<unknown> | unknown;
 
@@ -24,6 +29,11 @@ const ROUTES: Record<string, RouteHandler> = {
   "/api/health": healthHandler,
   "/api/employees": employeesHandler,
   "/api/employees/roles": employeeRolesHandler,
+  "/api/employees/import": employeeImportHandler,
+  "/api/employees/invitations": employeeInvitationsHandler,
+  "/api/invitations/accept": invitationAcceptHandler,
+  "/api/onboarding": onboardingHandler,
+  "/api/webhooks/brevo": brevoWebhookHandler,
   "/api/audit-logs": auditLogsHandler,
   "/api/company/settings": companySettingsHandler,
   "/api/org": orgHandler,

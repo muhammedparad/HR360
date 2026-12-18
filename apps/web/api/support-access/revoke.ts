@@ -24,10 +24,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const revokedAt = new Date().toISOString();
-    const { data: grant, error } = await supabase
+    let revokeQ = supabase
       .from("support_access_grants")
       .update({ revoked_at: revokedAt })
-      .eq("id", parsed.data.grantId)
+      .eq("id", parsed.data.grantId);
+    if (auth.tenantId) revokeQ = revokeQ.eq("tenant_id", auth.tenantId);
+    const { data: grant, error } = await revokeQ
       .select("id, support_user_id")
       .single();
 
@@ -43,6 +45,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     await supabase.from("audit_logs").insert({
+      ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
       actor_user_id: auth.userId,
       action: "support_access.revoked",
       resource_type: "support_access_grants",

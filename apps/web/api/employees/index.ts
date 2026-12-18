@@ -31,6 +31,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         )
         .order("full_name");
 
+      if (auth.tenantId) {
+        query = query.eq("tenant_id", auth.tenantId);
+      }
+
       if (!isHr) {
         if (auth.employeeId) {
           query = query.or(
@@ -90,8 +94,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         if (roleRow) {
           await supabase.from("user_roles").insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             user_id: createdUserId,
             role_id: roleRow.id,
+            granted_by: auth.userId,
+          });
+        }
+        if (auth.tenantId) {
+          await supabase.from("tenant_memberships").insert({
+            tenant_id: auth.tenantId,
+            user_id: createdUserId,
+            role_name: input.roleName,
+            membership_status: "active",
             granted_by: auth.userId,
           });
         }
@@ -100,6 +114,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { data: emp, error: empErr } = await supabase
         .from("employees")
         .insert({
+          ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
           user_id: createdUserId,
           employee_code: input.employeeCode,
           full_name: input.fullName,
@@ -144,6 +159,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: "employee.created",
         resource_type: "employees",
@@ -169,11 +185,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (rawBody?.accountAction && rawBody?.id) {
         assertHasAnyRole(auth, ["hr_manager"]);
-        const { data: targetEmp } = await supabase
+        let targetQ = supabase
           .from("employees")
           .select("id, user_id, work_email, account_status")
-          .eq("id", rawBody.id)
-          .single();
+          .eq("id", rawBody.id);
+        if (auth.tenantId) targetQ = targetQ.eq("tenant_id", auth.tenantId);
+        const { data: targetEmp } = await targetQ.single();
 
         if (!targetEmp) {
           throw new ApiError(404, "Employee not found.");
@@ -221,8 +238,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .single();
           if (roleRow) {
             await supabase.from("user_roles").insert({
+              ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
               user_id: userRes.user.id,
               role_id: roleRow.id,
+              granted_by: auth.userId,
+            });
+          }
+          if (auth.tenantId) {
+            await supabase.from("tenant_memberships").insert({
+              tenant_id: auth.tenantId,
+              user_id: userRes.user.id,
+              role_name: roleName,
+              membership_status: "active",
               granted_by: auth.userId,
             });
           }
@@ -241,6 +268,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (updErr) throw new ApiError(400, updErr.message);
 
           await supabase.from("audit_logs").insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             actor_user_id: auth.userId,
             action: "employee.portal_enabled",
             resource_type: "employees",
@@ -272,6 +300,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .select("*")
             .single();
           await supabase.from("audit_logs").insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             actor_user_id: auth.userId,
             action: "employee.invitation_resent",
             resource_type: "employees",
@@ -297,6 +326,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .select("*")
             .single();
           await supabase.from("audit_logs").insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             actor_user_id: auth.userId,
             action: "employee.portal_disabled",
             resource_type: "employees",
@@ -322,6 +352,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             .select("*")
             .single();
           await supabase.from("audit_logs").insert({
+            ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
             actor_user_id: auth.userId,
             action: "employee.portal_reenabled",
             resource_type: "employees",
@@ -346,21 +377,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             "Employees can only update their own permitted personal information"
           );
         }
-        const { data: selfUpdated, error: selfErr } = await supabase
+        let selfQ = supabase
           .from("employees")
           .update({
             phone: fields.phone,
             preferred_language: fields.preferredLanguage,
             updated_at: new Date().toISOString(),
           })
-          .eq("id", id)
+          .eq("id", id);
+        if (auth.tenantId) selfQ = selfQ.eq("tenant_id", auth.tenantId);
+        const { data: selfUpdated, error: selfErr } = await selfQ
           .select("*")
           .single();
         if (selfErr) return res.status(400).json({ error: selfErr.message });
         return res.status(200).json({ employee: selfUpdated });
       }
 
-      const { data: updated, error } = await supabase
+      let updateQ = supabase
         .from("employees")
         .update({
           full_name: fields.fullName,
@@ -389,13 +422,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           hr_remarks: fields.hrRemarks || null,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", id)
-        .select("*")
-        .single();
+        .eq("id", id);
+      if (auth.tenantId) updateQ = updateQ.eq("tenant_id", auth.tenantId);
+      const { data: updated, error } = await updateQ.select("*").single();
 
       if (error) return res.status(400).json({ error: error.message });
 
       await supabase.from("audit_logs").insert({
+        ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
         actor_user_id: auth.userId,
         action: "employee.updated",
         resource_type: "employees",

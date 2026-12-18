@@ -10,6 +10,21 @@ export interface ClientRecord {
   primaryContactEmail: string;
   country: string;
   status: string;
+  deploymentModel: "central_saas" | "dedicated_enterprise";
+  subscriptionPlan: string;
+  workspaceStatus: string;
+  invitationStatus: "pending" | "sent" | "failed" | "activated";
+  setupCompleted: boolean;
+  lastError?: string;
+  createdAt: string;
+}
+
+export interface EmailOpRecord {
+  id: string;
+  tenantCode: string;
+  templateId: string;
+  status: "queued" | "sent" | "delivered" | "bounced" | "failed";
+  error?: string;
   createdAt: string;
 }
 
@@ -73,6 +88,7 @@ export class CpStoreService {
   readonly deployments: DeploymentJobRecord[] = [];
   readonly telemetryEvents: (TelemetryEvent & { id: string })[] = [];
   readonly auditEvents: AuditEventRecord[] = [];
+  readonly emailOps: EmailOpRecord[] = [];
   private readonly keyHashes = new Map<string, string>();
   private readonly seenNonces = new Map<string, number>();
 
@@ -104,6 +120,8 @@ export class CpStoreService {
     primaryContactName: string;
     primaryContactEmail: string;
     country?: string;
+    deploymentModel?: "central_saas" | "dedicated_enterprise";
+    subscriptionPlan?: string;
   }): ClientRecord {
     const rec: ClientRecord = {
       id: randomUUID(),
@@ -113,11 +131,27 @@ export class CpStoreService {
       primaryContactEmail: input.primaryContactEmail,
       country: input.country ?? "OM",
       status: "onboarding",
+      deploymentModel: input.deploymentModel ?? "central_saas",
+      subscriptionPlan: input.subscriptionPlan ?? "standard",
+      workspaceStatus: "pending_hr_activation",
+      invitationStatus: "pending",
+      setupCompleted: false,
       createdAt: new Date().toISOString(),
     };
     this.clients.push(rec);
     this.logAudit("super_admin", "client.created", "clients", rec.id, "success");
     return rec;
+  }
+
+  recordEmailOp(entry: Omit<EmailOpRecord, "id" | "createdAt">) {
+    this.emailOps.unshift({
+      id: randomUUID(),
+      ...entry,
+      createdAt: new Date().toISOString(),
+    });
+    if (this.emailOps.length > 200) {
+      this.emailOps.length = 200;
+    }
   }
 
   createInstallation(input: {

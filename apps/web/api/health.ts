@@ -43,10 +43,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const supabase = createClient(supabaseUrl, serviceKey, {
         auth: { persistSession: false },
       });
-      const { error } = await supabase
-        .from("company_settings")
-        .select("id")
-        .limit(1);
+      let q = supabase.from("company_settings").select("id");
+      if (process.env.TENANT_ID) {
+        q = q.eq("tenant_id", process.env.TENANT_ID);
+      }
+      const { error } = await q.limit(1);
       dbConnected = !error;
     } catch {
       dbConnected = false;

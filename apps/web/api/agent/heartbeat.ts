@@ -28,11 +28,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const supabase = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false },
     });
-    const { data, error } = await supabase
-      .from("company_settings")
-      .select("telemetry_opt_in")
-      .limit(1)
-      .maybeSingle();
+    let q = supabase.from("company_settings").select("telemetry_opt_in");
+    if (process.env.TENANT_ID) {
+      q = q.eq("tenant_id", process.env.TENANT_ID);
+    }
+    const { data, error } = await q.limit(1).maybeSingle();
 
     dbConnected = !error;
     telemetryOptIn = Boolean(data?.telemetry_opt_in);

@@ -29,12 +29,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     assertHasAnyRole(auth, ["hr_manager"]);
 
     const exportId = randomUUID();
+    const scopeTenant = <T,>(q: T): T =>
+      auth.tenantId
+        ? (q as unknown as { eq: (col: string, val: string) => T }).eq(
+            "tenant_id",
+            auth.tenantId
+          )
+        : q;
     const [settings, employees, attendance, leaveReq, audit] = await Promise.all([
-      supabase.from("company_settings").select("*"),
-      supabase.from("employees").select("*"),
-      supabase.from("attendance_records").select("*"),
-      supabase.from("leave_requests").select("*"),
-      supabase.from("audit_logs").select("*"),
+      scopeTenant(supabase.from("company_settings").select("*")),
+      scopeTenant(supabase.from("employees").select("*")),
+      scopeTenant(supabase.from("attendance_records").select("*")),
+      scopeTenant(supabase.from("leave_requests").select("*")),
+      scopeTenant(supabase.from("audit_logs").select("*")),
     ]);
 
     const datasets = [
@@ -71,6 +78,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     await supabase.from("audit_logs").insert({
+      ...(auth.tenantId ? { tenant_id: auth.tenantId } : {}),
       actor_user_id: auth.userId,
       action: "offboarding.exported",
       resource_type: "export",
