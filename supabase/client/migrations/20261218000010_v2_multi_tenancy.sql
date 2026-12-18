@@ -74,7 +74,7 @@ BEGIN
     SELECT company_code, company_name, company_name_ar
     INTO v_code, v_name, v_name_ar
     FROM public.company_settings
-    ORDER BY created_at ASC
+    ORDER BY updated_at ASC NULLS LAST
     LIMIT 1;
 
     INSERT INTO public.tenants (
