@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="hr360-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fb923c" />
+      <stop offset="55%" stop-color="#f97316" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#hr360-bg)" />
+  <path
+    d="M17 18h7.2v11.2h12.6V18H44v28h-7.2V35.2H24.2V46H17V18Z"
+    fill="#ffffff"
+  />
+  <circle cx="48.5" cy="17.5" r="4.5" fill="#fff7ed" />
+</svg>
