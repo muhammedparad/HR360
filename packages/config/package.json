@@ -1,0 +1,16 @@
+{
+  "name": "@hr360/config",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "tsconfig.base.json",
+    "index.js"
+  ],
+  "scripts": {
+    "build": "node -e \"console.log('@hr360/config ready')\"",
+    "typecheck": "node -e \"console.log('@hr360/config typecheck ok')\"",
+    "test": "node -e \"console.log('@hr360/config test ok')\""
+  }
+}

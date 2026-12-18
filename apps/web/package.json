@@ -1,0 +1,32 @@
+{
+  "name": "@hr360/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.api-test.json && node --test dist-test/api/_lib/auth.test.js"
+  },
+  "dependencies": {
+    "@hr360/hr-core": "workspace:*",
+    "@hr360/monitoring": "workspace:*",
+    "@hr360/ui": "workspace:*",
+    "@supabase/supabase-js": "^2.47.10",
+    "lucide-react": "^1.93.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.0.2",
+    "@vercel/node": "^4.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}
