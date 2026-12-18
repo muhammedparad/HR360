@@ -12,6 +12,8 @@
       "buildCommand": "pnpm --filter @hr360/control-plane-frontend... build",
       "outputDirectory": "dist",
       "rewrites": [
+        { "source": "/control-plane/assets/(.*)", "destination": "/assets/$1" },
+        { "source": "/control-plane/favicon.svg", "destination": "/favicon.svg" },
         { "source": "/control-plane/(.*)", "destination": "/index.html" }
       ]
     },
